@@ -20,14 +20,23 @@ class StandardInputHandler {
      * @param {Object} config Additional configuration for the controls
      * @param {Number} config.sensitivity Sensitivity of the camera control
      * @param {Number} config.positionFactor How much the sensitivity of the controls should change depending on the camera position Z value
+     * @param {Number} config.sensitivityFactorMovementViewAxis Sensitivity factor for the scrolling behavior
+     * @param {Number} config.sensitivityFactorLookAround Sensitivity factor for the look around behavior
      */
     constructor(terrender, config = {}) {
-        const { sensitivity = 1.0, positionFactor = 0.005 } = config;
+        const { 
+            sensitivity = 1.0,
+            positionFactor = 0.0005,
+            sensitivityFactorMovementViewAxis = SENSITIVITY_FACTOR_MOVEMENT_VIEW_AXIS, 
+            sensitivityFactorLookAround = SENSITIVITY_FACTOR_LOOK_AROUND 
+        } = config;
         this.#camera = terrender.getCamera();
         this.positionFactor = positionFactor;
         this.terrender = terrender;
-        this.gl = terrender.getGlInfo().getGl();
+        this.gl = terrender.getGl();
         this.sensitivity = sensitivity;
+        this.sensitivityFactorMovementViewAxis = sensitivityFactorMovementViewAxis
+        this.sensitivityFactorLookAround = sensitivityFactorLookAround
 
         this.#interact = interact(this.gl.canvas);
 
@@ -36,7 +45,7 @@ class StandardInputHandler {
             onmove: (event) => {
                 if (Math.abs(event.dy) > 2) {
                     this.onDoublePan(event.dy)
-                } else if (Math.abs(event.da) > 1) {
+                } else if(Math.abs(event.da) > 1) {
                     this.onRotate(event.da);
                 } else if (event.scale > 1.05 || event.scale < 0.95) {
                     this.onPinch(event.ds);
@@ -94,7 +103,7 @@ class StandardInputHandler {
             this.#camera.initialUp = [0, 1, 0];
             let boundaries = this.terrender.getParameters().boundaries;
             let center = [(boundaries[2] + boundaries[0]) / 2, (boundaries[3] + boundaries[1]) / 2];
-            let height = Math.abs((boundaries[3] - boundaries[1]) / 1.9) / Math.tan(this.#camera.getFOV() / 2);
+            let height = Math.abs((boundaries[3] - boundaries[1]) / 1.9) / Math.tan(this.#camera.fov / 2);
             this.#camera.lookAt([...center, height], [...center, 0], this.#camera.initialUp);
         } else {
             this.#camera.initialUp = this.oldInitialUp;
@@ -126,10 +135,10 @@ class StandardInputHandler {
             return;
         }
 
-        value *= Math.sqrt(Math.max(this.#camera.position[2], 0.0001)) * this.positionFactor;
+        value *= Math.sqrt(Math.max(this.#camera.position[2], 0)) * this.positionFactor;
 
-        let rotationAroundUp = m4.axisRotation(this.#camera.up, - offsetCenter[0] * this.#camera.getFOV() / 2);
-        let rotationAroundRight = m4.axisRotation(this.#camera.right, offsetCenter[1] * this.#camera.getVFOV() / 2);
+        let rotationAroundUp = m4.axisRotation(this.#camera.up, - offsetCenter[0] * this.#camera.fov / 2);
+        let rotationAroundRight = m4.axisRotation(this.#camera.right, offsetCenter[1] * this.#camera.vfov / 2);
 
         let changeDirection = m4.transformDirection(rotationAroundRight, this.#camera.viewDirection);
         changeDirection = v3.normalize(m4.transformDirection(rotationAroundUp, changeDirection));
@@ -154,7 +163,7 @@ class StandardInputHandler {
         }
 
         deltaCoords = deltaCoords.map(value => {
-            return value * Math.max(this.#camera.position[2], 0.0001) * this.positionFactor;
+            return value * Math.max(this.#camera.position[2], 0) * this.positionFactor;
         });
 
         let right = this.#camera.right;
@@ -229,6 +238,8 @@ class StandardInputHandler {
             this.leftPointerDown(event);
         } else if (event.button == 2) {
             this.rightPointerDown(event);
+        } else if (event.button == 1) {
+            this.middlePointerDown(event);
         }
     }
 
@@ -254,13 +265,12 @@ class StandardInputHandler {
                 this.sensitivity * (oldMouseCoords[0] - currentMouseCoords[0]),
                 this.sensitivity * (oldMouseCoords[1] - currentMouseCoords[1]),
             ];
-
             if (this.leftPointerPressed && !event.altKey) {
                 diffMouseCoords[1] = -1 * diffMouseCoords[1];
                 this.moveRelativeToTerrain(diffMouseCoords);
-            } else if (this.rightPointerPressed || (this.leftPointerPressed && event.altKey)) {
-                diffMouseCoords[0] *= SENSITIVITY_FACTOR_LOOK_AROUND;
-                diffMouseCoords[1] *= -1 * SENSITIVITY_FACTOR_LOOK_AROUND;
+            } else if (this.rightPointerPressed) {
+                diffMouseCoords[0] *= this.sensitivityFactorLookAround;
+                diffMouseCoords[1] *= -1 * this.sensitivityFactorLookAround;
                 this.lookAround(diffMouseCoords);
             }
         }
@@ -277,7 +287,7 @@ class StandardInputHandler {
             - (2 * event.offsetY - this.gl.canvas.height) / this.gl.canvas.height,
         ];
 
-        this.moveOnViewAxis(-event.deltaY * this.sensitivity * SENSITIVITY_FACTOR_MOVEMENT_VIEW_AXIS, centerOffset);
+        this.moveOnViewAxis(-event.deltaY * this.sensitivity * this.sensitivityFactorMovementViewAxis, centerOffset);
     }
 
     leftPointerDown = (event) => {
@@ -287,22 +297,27 @@ class StandardInputHandler {
     leftPointerUp = (event) => {
         event.preventDefault();
         this.leftPointerPressed = false;
-        if (!this.rightPointerPressed) {
-            this.mouseCoords = undefined;
-        }
+        this.mouseCoords = undefined;
     }
 
     rightPointerDown = (event) => {
         event.preventDefault()
         this.rightPointerPressed = true;
     }
-
     rightPointerUp = (event) => {
         event.preventDefault();
         this.rightPointerPressed = false;
-        if (!this.leftPointerPressed) {
-            this.mouseCoords = undefined;
-        }
+        this.mouseCoords = undefined;
+    }
+
+    middlePointerDown = (event) => {
+        event.preventDefault();
+        this.middlePointerPressed = true;
+    }
+    middlePointerUp = (event) => {
+        event.preventDefault();
+        this.middlePointerPressed = false;
+        this.mouseCoords = undefined;
     }
 
     onContextMenu = (event) => {

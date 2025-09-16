@@ -6,20 +6,27 @@ import Parameters from './Utils/Parameters';
 import LoadingState from './Utils/LoadingState';
 import Timer from './Utils/Timer';
 import Counters from './Utils/Counters';
-import GlInfo from './Utils/GlInfo';
 import StandardInputHandler from './inputHandlers/StandardInputHandler';
+import tileFs from './shaders/tileES300.frag';
+import tileVs from './shaders/tileES300.vert';
 
 class Terrender {
     #counters;
     #loadingState;
     #timer;
 
-    #glInfo;
+    #gl;
+    #isWebGL2;
     #camera;
     #quadTree
     #binTree;
 
-    #parameters
+    #parameters;
+    #defaultShaderProgram;
+
+    #useDefault = true;
+    #eventBased = true;
+    #renderRequested = false;
 
     /**
      * 
@@ -32,12 +39,15 @@ class Terrender {
         twgl.setDefaults({ textureColor: [0, 0, 0, 1] });
         this.initCameraParameters = initCamera;
 
-        this.#glInfo = new GlInfo(gl);
-        this.#parameters = new Parameters(parameters);
+        this.#gl = gl;
+        this.#gl.enable(this.#gl.DEPTH_TEST);
+        this.#isWebGL2 = twgl.isWebGL2(gl);
+        this.#parameters = new Parameters(this, parameters);
         this.#timer = new Timer();
         this.#counters = new Counters(this.#parameters);
-        this.#loadingState = new LoadingState(this.#timer);
+        this.#loadingState = new LoadingState(this.#timer, () => this.requestRender());
         this.ready = false;
+        this.#defaultShaderProgram = twgl.createProgramInfo(gl, [tileVs, tileFs]);
 
         this.createTimers();
         this.setupCamera();
@@ -48,12 +58,8 @@ class Terrender {
         return this.#counters;
     }
 
-    /**
-     * 
-     * @returns {GlInfo}
-     */
-    getGlInfo = () => {
-        return this.#glInfo;
+    isWebGL2 = () => {
+        return this.#isWebGL2;
     }
 
     /**
@@ -96,6 +102,41 @@ class Terrender {
         return this.#camera;
     }
 
+    getGl = () => {
+        return this.#gl;
+    }
+
+    /**
+     * Set whether the included default shader should be used for rendering the terrain
+     * @param {Boolean} value 
+     */
+    setUseDefaultProgram = (value) => {
+        this.#useDefault = value;
+    }
+
+    drawCustom = (method) => {
+        this.#counters.getVertexCounter().resetVertices();
+        this.#counters.getBinNodeCounter().reset();
+        this.#counters.getMblockCounter().reset();
+
+        this.#quadTree.drawCustom(method, this.#camera)
+    }
+
+    drawDefault = () => {
+        this.drawCustom((tile, patch, uniforms) => {
+            let bufferInfo = tile.tileBufferInfo.getTypeKPatchBuffer(patch.type);
+            this.#gl.useProgram(this.#defaultShaderProgram.program);
+            twgl.setBuffersAndAttributes(this.#gl, this.#defaultShaderProgram, bufferInfo);
+            twgl.setUniforms(this.#defaultShaderProgram, uniforms);
+            this.#gl.drawElements(
+                this.#gl.TRIANGLES,
+                bufferInfo.numElements,
+                this.#gl.UNSIGNED_INT,
+                0
+            );
+        })
+    }
+
     createTimers = () => {
         this.binTreeUpdateTimer = this.#timer.addTimer('binTreeUpdate', 'BinTree Updates');
         this.quadtreeLoadTimer = this.#timer.addTimer('quadtreeLoad', 'Quadtree Load');
@@ -128,12 +169,12 @@ class Terrender {
         this.initCameraParameters = Object.assign({
             pos: [
                 (this.#parameters.boundaries[0] + this.#parameters.boundaries[2]) / 2,
-                (this.#parameters.boundaries[1] + this.#parameters.boundaries[3]) / 2,
-                this.#parameters.estMaxHeight * this.#parameters.heightScaling * 4
+                this.#parameters.boundaries[1],
+                this.#parameters.estMaxHeight * this.#parameters.heightScaling * 2
             ],
             target: [
                 (this.#parameters.boundaries[0] + this.#parameters.boundaries[2]) / 2,
-                this.#parameters.boundaries[3] + this.#parameters.estMaxHeight * this.#parameters.heightScaling * 12,
+                (this.#parameters.boundaries[1] + this.#parameters.boundaries[3]) / 2,
                 0
             ],
             up: [0, 0, 1]
@@ -141,76 +182,34 @@ class Terrender {
         
 
         this.#camera = new Camera(
+            this,
             this.initCameraParameters.pos,
             this.initCameraParameters.target,
             this.initCameraParameters.up,
-            this,
+            this.initCameraParameters.fov,
         );
-
-        this.#camera.saveViewFrustum();
     }
 
     start = () => {
         this.prevTime = Date.now();
-        twgl.resizeCanvasToDisplaySize(this.#glInfo.getGl().canvas);
-        this.prevCanvasWidth = this.#glInfo.getGl().canvas.width;
-        this.prevCanvasHeight = this.#glInfo.getGl().canvas.height;
-        this.#glInfo.getGl().viewport(0, 0, this.prevCanvasWidth, this.prevCanvasHeight);
+        twgl.resizeCanvasToDisplaySize(this.#gl.canvas);
+        this.prevCanvasWidth = this.#gl.canvas.width;
+        this.prevCanvasHeight = this.#gl.canvas.height;
+        this.#gl.viewport(0, 0, this.prevCanvasWidth, this.prevCanvasHeight);
         this.#camera.calculateMatrices();
         this.running = true;
         this.reloadGeomError().then(() => {
             this.binTreeUpdateTimer.measureTime(this.#binTree.update, this.#camera);
             this.quadtreeLoadTimer.measureTime(this.#quadTree.loadData);
         })
-        requestAnimationFrame(this.render);
+        requestAnimationFrame(this.renderLoop);
     }
 
-    draw = () => {
-        this.#counters.getVertexCounter().resetVertices();
-        this.#counters.getBinNodeCounter().reset();
-        this.#counters.getMblockCounter().reset();
+    render = () => {
         let startTime = Date.now();
-        if (this.#glInfo.isColorCanvasRenderTarget() || this.#glInfo.getColorRenderTarget()) {
-            this.#quadTree.draw(
-                this.#camera,
-                this.#glInfo.getColorShader(),
-                {
-                    renderLod: this.#parameters.showLodAsColor,
-                    renderFlat: this.#parameters.renderFlat
-                },
-                {
-                    renderGeometry: this.#parameters.renderGeometry,
-                    renderKPatchLines: this.#parameters.renderKPatchLines
-                }
-            );
-        }
-
-        if (this.#glInfo.isCombinedCanvasRenderTarget() || this.#glInfo.getCombinedRenderTarget()) {
-            this.#quadTree.drawCombined(
-                this.#camera,
-                this.#glInfo.getCombinedShader(),
-                {
-                    renderLod: this.#parameters.showLodAsColor,
-                    renderFlat: this.#parameters.renderFlat
-                },
-                {
-                    renderGeometry: this.#parameters.renderGeometry,
-                    renderKPatchLines: this.#parameters.renderKPatchLines
-                }
-            );
-        }
-
-        // If WebGl 1 check if Pixel Pos needs to be rendered
-        if (!this.#glInfo.isWebGL2()) {
-            if (this.#glInfo.isPixelPosCanvasRenderTargetX() || this.#glInfo.getPixelPosRenderTargetX()) {
-                this.#quadTree.drawPixelPos(this.#camera, this.#glInfo.getPixelPosShader(), { renderFlat: this.#parameters.renderFlat, renderXCoord: true });
-            }
-            if (this.#glInfo.isPixelPosCanvasRenderTargetY() || this.#glInfo.getPixelPosRenderTargetY()) {
-                this.#quadTree.drawPixelPos(this.#camera, this.#glInfo.getPixelPosShader(), { renderFlat: this.#parameters.renderFlat, renderXCoord: false });
-            }
-        }
-        this.drawTimer.addManualMeasurement(Date.now() - startTime);
+        this.#useDefault && this.drawDefault();
         this.drawCallback && this.drawCallback();
+        this.drawTimer.addManualMeasurement(Date.now() - startTime);
     }
 
     /**
@@ -261,7 +260,17 @@ class Terrender {
         this.redrawCallback = func;
     }
 
-    render = (time) => {
+    setEventBased = (val) => {
+        this.#eventBased = val;
+        requestAnimationFrame(this.renderLoop);
+    }
+
+    requestRender = () => {
+        this.#eventBased && !this.#renderRequested && requestAnimationFrame(this.renderLoop);
+        this.#renderRequested = true;
+    }
+
+    renderLoop = (time) => {
         if (!this.running) {
             return;
         }
@@ -269,18 +278,14 @@ class Terrender {
         let didDraw = false;
 
         if (!this.ready) {
-            requestAnimationFrame(this.render);
+            requestAnimationFrame(this.renderLoop);
             return;
         }
 
         if (this.#parameters.shouldReloadGeomError()) {
             this.reloadGeomError();
-            requestAnimationFrame(this.render);
+            requestAnimationFrame(this.renderLoop);
             return;
-        }
-
-        if (this.#parameters.shouldSaveViewFrustum()) {
-            this.#camera.saveViewFrustum();
         }
 
         let canvasSizeHasChanged = false;
@@ -294,11 +299,11 @@ class Terrender {
             swapped = true;
         }
 
-        if (this.prevCanvasWidth !== this.#glInfo.getGl().canvas.clientWidth || this.prevCanvasHeight !== this.#glInfo.getGl().canvas.clientHeight) {
-            this.prevCanvasWidth = this.#glInfo.getGl().canvas.clientWidth;
-            this.prevCanvasHeight = this.#glInfo.getGl().canvas.clientHeight;
-            twgl.resizeCanvasToDisplaySize(this.#glInfo.getGl().canvas);
-            this.#glInfo.getGl().viewport(0, 0, this.prevCanvasWidth, this.prevCanvasHeight);
+        if (this.prevCanvasWidth !== this.#gl.canvas.clientWidth || this.prevCanvasHeight !== this.#gl.canvas.clientHeight) {
+            this.prevCanvasWidth = this.#gl.canvas.clientWidth;
+            this.prevCanvasHeight = this.#gl.canvas.clientHeight;
+            twgl.resizeCanvasToDisplaySize(this.#gl.canvas);
+            this.#gl.viewport(0, 0, this.prevCanvasWidth, this.prevCanvasHeight);
             this.#camera.calculateMatrices();
             canvasSizeHasChanged = true;
         }
@@ -319,14 +324,15 @@ class Terrender {
 
             this.dataStructureUpdateCallback && this.dataStructureUpdateCallback();
         }
-        if (cameraHasChanged || swapped || this.#parameters.shouldRedraw() || canvasSizeHasChanged || (this.redrawCallback && this.redrawCallback())) {
+        if (cameraHasChanged || swapped || this.#renderRequested || this.#parameters.shouldRedraw() || canvasSizeHasChanged || (this.redrawCallback && this.redrawCallback())) {
             didDraw = true;
-            this.draw();
+            this.render();
             this.camUpdateCallback && this.camUpdateCallback();
         }
         let timeDiff = time - this.prevTime;
 
         timeDiff /= 1000;
+
         this.fps = Math.round(1 / timeDiff);
         this.prevTime = time;
 
@@ -343,7 +349,8 @@ class Terrender {
             this.fpsTimer.addManualMeasurement(this.fps);
         }
         this.renderLoopCallback && this.renderLoopCallback(didDraw, swapped);
-        requestAnimationFrame(this.render);
+        this.#renderRequested = false;
+        !this.#eventBased && requestAnimationFrame(this.renderLoop);
     }
 }
 

@@ -31,17 +31,15 @@ const paramsRequiringReloadGeomError = [
     'currentLod',
 ]
 
-const paramsRequiringSavingViewFrustum = [
-    'disableUpdateOnCam',
-]
-
 class Parameters {
-    constructor(parameters = {}) {
+    #terrender;
+
+    constructor(terrender, parameters = {}) {
+        this.#terrender = terrender;
         this._shouldRedraw = false;
         this._shouldRecalculate = false;
         this._shouldResetBintree = false;
         this._shouldReloadGeomError = false;
-        this._shouldSaveViewFrustum = false;
         this.kPatchBase = parameters.kPatchBase || 129;
         this.tileSideLength = parameters.tileSideLength || 257;
         this.maxLod = parameters.maxLod || 7;
@@ -52,10 +50,6 @@ class Parameters {
         this.maxGpuCache = parameters.maxGpuCache || 200;
         this.maxRamCache = parameters.maxRamCache || 400;
         this.disableUpdateOnCam = parameters.disableUpdateOnCam || false;
-        this.showLodAsColor = parameters.showLodAsColor || false;
-        this.renderFlat = parameters.renderFlat || false;
-        this.renderGeometry = parameters.renderGeometry || false;
-        this.renderKPatchLines = parameters.renderKPatchLines || false;
         this.getGeomErrorSlug = parameters.getGeomErrorSlug;
         this.useGeomMetric = parameters.useGeomMetric !== undefined ? parameters.useGeomMetric : false;
         this.useMinMaxForErrors = parameters.useMinMaxForErrors || false;
@@ -72,12 +66,29 @@ class Parameters {
             let distDegreeLong = Math.cos(avgLatRadians) * 111321;
             this.heightScaling = 1 / distDegreeLong;
         }
-        this.renderUniColor = parameters.renderUniColor || false;
         this.xStart = parameters.xStart || 0;
         this.yStart = parameters.yStart || 0;
         this.noColorTextures = parameters.noColorTextures || false;
         this.colorIsTiff = parameters.colorIsTiff || false;
         this.heightIsTiff = parameters.heightIsTiff || false;
+        this.sources = parameters.sources || {
+            height: {
+                name: 'height',
+                isLoading: false,
+                noTexture: false,
+                textureSourceCallback: (lod, xIndex, yIndex) => `asset/height/${lod}/${xIndex}/${yIndex}`,
+                isHeightTexture: true,
+                isTiff: this.heightIsTiff,
+                isPNG: !this.heightIsTiff
+            },
+            color: {
+                name: 'color',
+                isLoading: false,
+                noTexture: false,
+                textureSourceCallback: (lod, xIndex, yIndex) => `asset/color/${lod}/${xIndex}/${yIndex}`,
+                isTiff: this.colorIsTiff,
+            }
+        };
         this.estMaxHeight = parameters.estMaxHeight || 10000;
         this.distanceMetricExponent = parameters.distanceMetricExponent || 2;
         this.dynamicBinTreeUpdate = parameters.dynamicBinTreeUpdate !== undefined ? parameters.dynamicBinTreeUpdate : true;
@@ -94,10 +105,11 @@ class Parameters {
             (navigator.maxTouchPoints && navigator.maxTouchPoints > 2 && /Macintosh/.test(navigator.userAgent)
             ));
         this.calculateDerivedParams();
+        this.processSourceParam();
     }
 
     /**
-     * Set a specific param
+     * Set a specific param, this method as well requests an execution of the render loop body if required
      * @param {string} name 
      * @param {*} value 
      * @returns 
@@ -111,25 +123,34 @@ class Parameters {
             return
         }
         this[name] = value;
+        let requestRender = false;
         if (paramsRequiringRedraw.find(param => param === name)) {
             this._shouldRedraw = true;
-        }
-        if (paramsRequiringSavingViewFrustum.find(param => param === name)) {
-            this._shouldSaveViewFrustum = true;
+            requestRender = true;
         }
         if (paramsRequiringUpdateDataStructures.find(param => param === name)) {
+            requestRender = true;
             this._shouldRecalculate = true;
             this.calculateDerivedParams();
         }
         if (paramsRequiringResetBintree.find(param => param === name)) {
+            requestRender = true;
             this._shouldResetBintree = true;
             this.calculateDerivedParams();
         }
         if (paramsRequiringReloadGeomError.find(param => param === name)) {
             if (this.useGeomMetric || typeof this.getGeomErrorSlug == 'function') {
+                requestRender = true;
                 this._shouldReloadGeomError = true;
             }
         }
+
+        if (name === 'sources') {
+            console.warn("Dynamic setting of sources not yet supported!")
+            this.processSourceParam();
+        }
+
+        requestRender && this.#terrender.requestRender();
     }
 
     /**
@@ -152,33 +173,76 @@ class Parameters {
         this.maxBinLod = this.lodsFirstMblock + this.currentLod * 2;
     }
 
+    /**
+     * Determine and set isHeight Texture
+     */
+    processSourceParam = () => {
+        const tmpSources = this.sources
+        let foundHeight = false;
+        if (Object.keys(tmpSources).length !== 0) {
+            this.sources = Object.keys(tmpSources).reduce((acc, key) => {
+                acc[key] = {
+                    ...tmpSources[key],
+                };
+                if (key === 'height') {
+                    acc[key].isHeightTexture = true;
+                    foundHeight = true;
+                    if (acc[key].isPNG) {
+                        acc[key].dataType = 'Float32Array';
+                        acc[key].nrOfChannels = 1;
+                    }
+                }
+                if (acc[key].isPNG) {
+                    acc[key].dataType = acc[key].dataType || 'Uint8Array';
+                    acc[key].nrOfChannels = acc[key].nrOfChannels || 4;
+                }
+                return acc;
+            }, {});
+
+            // If no texture has been named height set first texture config as height
+            if (!foundHeight) {
+                this.sources[Object.keys(this.tmpSources)[0]].isHeightTexture = true;
+            }
+        }
+    }
+
+    /**
+     * ATTENTION: This method resets the redraw flag
+     * @returns {Boolean} Returns true if a change in the parameters requires a redraw to take action
+     */
     shouldRedraw = () => {
         let res = this._shouldRedraw;
         this._shouldRedraw = false;
         return res;
     }
 
+    /**
+     * ATTENTION: This method resets the recalculate flag
+     * @returns {Boolean} Returns true if a change in the parameters requires a recalculation of the triangulation to take action
+     */
     shouldRecalculate = () => {
         let res = this._shouldRecalculate;
         this._shouldRecalculate = false;
         return res;
     }
 
+    /**
+     * ATTENTION: This method resets the reset bintree flag
+     * @returns {Boolean} Returns true if a change in the parameters requires a entire reset of the bintree to take action
+     */
     shouldResetBintree = () => {
         let res = this._shouldResetBintree;
         this._shouldResetBintree = false;
         return res;
     }
 
+    /**
+     * ATTENTION: This method resets the reload geometric error flag
+     * @returns {Boolean} Returns true if a change in the parameters requires a reload of the geometric error to take action
+     */
     shouldReloadGeomError = () => {
         let res = this._shouldReloadGeomError;
         this._shouldReloadGeomError = false;
-        return res;
-    }
-
-    shouldSaveViewFrustum = () => {
-        let res = this._shouldSaveViewFrustum;
-        this._shouldSaveViewFrustum = false;
         return res;
     }
 }

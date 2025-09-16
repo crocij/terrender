@@ -43,14 +43,15 @@ class Quadtree {
      * @param {Number} y bottom most y Coordinate for getting data
      */
     constructor(terrender, boundaries, x, y) {
-        this.gl = terrender.getGlInfo().getGl();
+        this.gl = terrender.getGl();
         this.terrender = terrender;
         this.roots = [];
+        this.boundaries = boundaries;
         let xLength = Math.abs(boundaries[0] - boundaries[2]);
         let yLength = Math.abs(boundaries[1] - boundaries[3]);
 
         if (xLength >= yLength) {
-            let nrOfMblocks = xLength / yLength;
+            let nrOfMblocks = Math.round(xLength / yLength);
             for (let i = 0; i < nrOfMblocks; i++) {
                 let center = [
                     boundaries[0] + (i + 0.5) * yLength,
@@ -59,13 +60,13 @@ class Quadtree {
                 this.roots.push(new QuadtreeNode(terrender, center[0], center[1], x + i, y, yLength, 0, this));
             }
         } else {
-            let nrOfMblocks = yLength / xLength;
+            let nrOfMblocks = Math.round(yLength / xLength);
             for (let i = 0; i < nrOfMblocks; i++) {
                 let center = [
                     boundaries[0] + 0.5 * xLength,
                     boundaries[1] + (0.5 + i) * xLength
                 ]
-                this.roots.push(new QuadtreeNode(terrender, center[0], center[1], x, y + 1, xLength, 0, this));
+                this.roots.push(new QuadtreeNode(terrender, center[0], center[1], x, y + i, xLength, 0, this));
             }
         }
 
@@ -103,73 +104,11 @@ class Quadtree {
         }
     }
 
-    /**
-     * Render the terrain color
-     * @param {Camera} camera 
-     * @param {Object} programInfo 
-     * @param {Object} additionalUniforms 
-     * @param {Object} config 
-     */
-    draw = (camera, programInfo, additionalUniforms, config) => {
+    drawCustom = (method, camera) => {
         let node = this.renderList.first;
-        if (node !== undefined) {
-            !this.terrender.getGlInfo().isColorCanvasRenderTarget() && this.terrender.getGlInfo().recreateColorRenderTarget(this.gl)
-            this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, this.terrender.getGlInfo().getColorRenderTarget());
-            this.gl.clear(this.gl.DEPTH_BUFFER_BIT | this.gl.COLOR_BUFFER_BIT);
-        }
-        while (node !== undefined) {
-            node.draw(camera, programInfo, additionalUniforms, config);
-            node = node.next;
-        }
-
-        // Draw View frustum, in camera is checked whether it is necessary
-        this.terrender.getCamera().renderViewFrustum();
-    }
-
-    /**
-     * Draw Color and Coordinates
-     * @param {Camera} camera 
-     * @param {Object} programInfo 
-     * @param {Object} additionalUniforms 
-     * @param {Object} config 
-     */
-    drawCombined = (camera, programInfo, additionalUniforms, config) => {  
-        let node = this.renderList.first;
-        if (node !== undefined) {
-            this.terrender.getGlInfo().recreateCombinedRenderTargets();
-            this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, this.terrender.getGlInfo().getCombinedRenderTarget());
-            this.gl.clear(this.gl.DEPTH_BUFFER_BIT | this.gl.COLOR_BUFFER_BIT);
-        }
-
-        // Draw View frustum, in camera is checked whether it is necessary
-        this.terrender.getCamera().renderViewFrustum();
-
-        while (node !== undefined) {
-            node.draw(camera, programInfo, additionalUniforms, config);
-            node = node.next;
-        }
-    }
-
-    /**
-     * Draw Coordinates
-     * @param {Camera} camera 
-     * @param {Object} programInfo 
-     * @param {Object} additionalUniforms 
-     */
-    drawPixelPos = (camera, programInfo, additionalUniforms) => {
-        let node = this.renderList.first;
-        if (node !== undefined) {
-            if (additionalUniforms.renderXCoord) {
-                !this.terrender.getGlInfo().isPixelPosCanvasRenderTargetX() && this.terrender.getGlInfo().recreatePixelPosRenderTargetX(this.gl)
-                this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, this.terrender.getGlInfo().getPixelPosRenderTargetX());
-            } else {
-                !this.terrender.getGlInfo().isPixelPosCanvasRenderTargetY() && this.terrender.getGlInfo().recreatePixelPosRenderTargetY(this.gl)
-                this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, this.terrender.getGlInfo().getPixelPosRenderTargetY());
-            }
-            this.gl.clear(this.gl.DEPTH_BUFFER_BIT | this.gl.COLOR_BUFFER_BIT);
-        }
-        while (node !== undefined) {
-            node.drawPixelPos(camera, programInfo, additionalUniforms);
+        
+        while (node != undefined) {
+            node.drawCustom(method, camera);
             node = node.next;
         }
     }
@@ -219,6 +158,83 @@ class Quadtree {
      */
     tileCountToString = () => {
         return "Tiles rendered: " + this.renderList.size + "; Tiles idling on GPU: " + this.onGPUList.size + "; Total tiles on GPU: " + (this.renderList.size + this.onGPUList.size) + "; Tiles in RAM: " + this.onRAMList.size;
+    }
+
+    /**
+     * Returns the height value as in the height texture for the specified coordinate using bilinear interpolation
+     * @param {Number} xCoord 
+     * @param {Number} yCoord 
+     * @returns {Number}
+     */
+    getHeightValue = (xCoord, yCoord) => {
+        if (
+            xCoord < this.boundaries[0] || xCoord > this.boundaries[2] ||
+            yCoord < this.boundaries[1] || yCoord > this.boundaries[3]
+        ) {
+            return this.terrender.getParameters().estMaxHeight;
+        }
+
+        // Determine root node e.g. effective tree to search in
+        let node = this.roots.find((node) => {
+            let center = node.getCenter();
+            let sideOffset = node.sideLength / 2;
+            return (
+                xCoord > center[0] - sideOffset && xCoord < center[0] + sideOffset &&
+                yCoord > center[1] - sideOffset && yCoord < center[1] + sideOffset
+            )
+        });
+
+        let possibleNodes = [];
+
+        while (node) {
+            let center = [node.centerWidth, node.centerHeight];
+            possibleNodes.unshift(node);
+            if (xCoord <= center[0] && yCoord <= center[1]) {
+                node = node.lowerLeftChild;
+            } else if (xCoord > center[0] && yCoord <= center[1]) {
+                node = node.lowerRightChild
+            } else if (xCoord > center[0] && yCoord > center[1]) {
+                node = node.upperRightChild
+            } else if (xCoord <= center[0] && yCoord > center[1]) {
+                node = node.upperLeftChild
+            }
+        }
+
+        node = possibleNodes.find(elem => elem.tile && elem.tile.isHeightReady())
+        if (!node || !node.tile.getHeightData()) {
+            return this.terrender.getParameters().estMaxHeight;
+        }
+
+        let tile = node.tile;
+        let sideLengthPixel = Math.sqrt(tile.getHeightData().length)
+        let lowerLeftCorner = [node.getCenter()[0] - node.sideLength / 2, node.getCenter()[1] - node.sideLength / 2];
+        let xCoordTransformed = xCoord - lowerLeftCorner[0];
+        let yCoordTransformed = yCoord - lowerLeftCorner[1];
+        // Get the indices of the value to the lower left upper right (abo)
+        let lowerXIndex = Math.floor((xCoordTransformed / node.sideLength) * (sideLengthPixel - 1));
+        let lowerYIndex = sideLengthPixel - 1 - Math.floor((yCoordTransformed / node.sideLength) * (sideLengthPixel - 1));
+        let upperXIndex = lowerXIndex;
+        let upperYIndex = lowerYIndex;
+        let fx = 0.0;
+        let fy = 0.0;
+        let cellSize = node.sideLength / (sideLengthPixel - 1);
+        if (lowerXIndex !== sideLengthPixel - 1) {
+            upperXIndex = lowerXIndex + 1;
+            fx = (xCoordTransformed - lowerXIndex * cellSize) / cellSize;
+        }
+        if (lowerYIndex !==  0) {
+            upperYIndex = lowerYIndex - 1;
+            fy = (yCoordTransformed - (sideLengthPixel - 1 - lowerYIndex) * cellSize) / cellSize;
+        }
+
+        let result = (
+            fx * fy * tile.getHeightData()[lowerXIndex + lowerYIndex * sideLengthPixel] +
+            (1-fx) * fy * tile.getHeightData()[upperXIndex + lowerYIndex * sideLengthPixel] +
+            (1-fx) * (1-fy) * tile.getHeightData()[upperXIndex + upperYIndex * sideLengthPixel] +
+            fx * (1-fy) * tile.getHeightData()[lowerXIndex + upperYIndex * sideLengthPixel]
+        )
+
+        return result || this.terrender.getParameters().estMaxHeight;
     }
 }
 

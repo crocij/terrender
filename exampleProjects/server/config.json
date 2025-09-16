@@ -1,0 +1,31 @@
+{
+    "server": {
+        "type": "expert",
+        "hostname": "localhost",
+        "port": 3000,
+        "heightAssets": "./testData/height",
+        "textureAssets": "./testData/color",
+        "geomErrorFolder": "testData"
+    },
+    "client": {
+        "tileSideLength": 257,
+        "boundaries": [0, 0, 1.63845, 1.63845],
+        "estMaxHeight": 4000,
+        "heightScaling": 0.0001,
+        "xStart": 0,
+        "yStart": 0,
+        "maxLod": 3,
+        "kPatchBase": 129,
+        "currentLod": 3,
+        "errorThreshold": 100,
+        "useCullingMetric": true,
+        "useDistanceMetric": true,
+        "useMinMaxForErrors": false,
+        "dynamicBinTreeUpdate": true,
+        "colorIsJpeg": true,
+        "heightIsTiff": false,
+        "colorIsTiff": false,
+        "maxGpuCache": 200,
+        "maxRamCache": 400
+    }
+}

@@ -11,22 +11,28 @@ class Camera {
     #initialUp;
     #fov
 
+    near = 0.001; // best tradeoff between "cut feet" in FPV and far artifacts
+    // near = 0.00001;
+    far = 10000;
+
+
     /**
      * 
+     * @param {Terrender} terrender 
      * @param {array} initialPos 
      * @param {array} target 
      * @param {array} up 
-     * @param {Terrender} terrender 
+     * @param {float} fov 
      */
-    constructor(initialPos, target, up, terrender) {
+    constructor(terrender, initialPos, target, up, fov = Math.PI / 2) {
         this.lastUpdate = undefined;
         this.clippingPlanes = [];
-        this.gl = terrender.getGlInfo().getGl();
-        this.#fov = FOV;
+        this.gl = terrender.getGl();
+        this.#fov = fov;
+        this.terrender = terrender;
 
         this.lookAt(initialPos, target, up);
         this.initialUp = up;
-        this.terrender = terrender;
         this.loadingState = terrender.getLoadingState();
         this.calculateMatrices();
     }
@@ -100,19 +106,29 @@ class Camera {
     }
 
     /**
-     * Current horizontal field of view
-     * @returns {Number}
+     * Horizontal field of view in radians
+     * @type {Number}
      */
-    getFOV() {
-        return this.#fov;
+    get fov() {
+        return this.#fov
+    }
+
+    set fov(val) {
+        this.#fov = val;
+        this.updated();
     }
 
     /**
-     * Current verticla field of view
-     * @returns {Number}
+     * Vertical field of view in radians
+     * @type {Number}
      */
-    getVFOV() {
+    get vfov() {
         return 2 * Math.atan(Math.tan(this.#fov / 2) * this.gl.canvas.height / this.gl.canvas.width);
+    }
+
+    set vfov(val) {
+        this.#fov = 2 * Math.atan(Math.tan(val / 2) * this.gl.canvas.height / this.gl.canvas.width);
+        this.updated();
     }
 
     /**
@@ -143,6 +159,7 @@ class Camera {
     updated = () => {
         this.updateNext = true;
         this.changed = true;
+        this.terrender.requestRender();
     }
 
     /**
@@ -165,7 +182,6 @@ class Camera {
         this.target = target;
         let right = v3.cross(this.viewDirection, up);
         this.up = v3.normalize(v3.cross(right, this.viewDirection));
-        // this.up = up;
         this.calculateMatrices();
         this.updated();
     }
@@ -175,7 +191,7 @@ class Camera {
      */
     calculateMatrices = () => {
         this.viewMatrix = m4.inverse(m4.lookAt(this.position, this.target, this.up));
-        this.projectionMatrix = m4.perspective(this.#fov, this.gl.canvas.width / this.gl.canvas.height, 0.01, 1000);
+        this.projectionMatrix = m4.perspective(this.#fov, this.gl.canvas.width / this.gl.canvas.height, this.near, this.far);
         this.viewProjectionMatrix = m4.multiply(this.projectionMatrix, this.viewMatrix);
         this.inverseViewProjectionMatrix = m4.inverse(this.viewProjectionMatrix);
 
@@ -200,71 +216,6 @@ class Camera {
             {normal: v3.normalize(v3.cross(vecMiddleUpperLeft, vecFrontLeft)), p: pointFrontUpperLeft}, // Left
             {normal: v3.normalize(v3.subtract(this.target, this.position)), p: pointFrontLowerRight} // Front
         ]
-    }
-
-    /**
-     * Save the current view frustum in world space and create its vertex buffer
-     */
-    saveViewFrustum = () => {
-        let vertices = [
-            ...m4.transformPoint(this.inverseViewProjectionMatrix, [-1, -1, -1]), // Front Lower Left
-            ...m4.transformPoint(this.inverseViewProjectionMatrix, [-1, 1, -1]), // Front Upper Left
-            ...m4.transformPoint(this.inverseViewProjectionMatrix, [1, 1, -1]), // Front Upper Right
-            ...m4.transformPoint(this.inverseViewProjectionMatrix, [1, -1, -1]), // Front Lower Right
-            ...m4.transformPoint(this.inverseViewProjectionMatrix, [-1, -1, 1]), // Back Lower Left
-            ...m4.transformPoint(this.inverseViewProjectionMatrix, [-1, 1, 1]), // Back Upper Left
-            ...m4.transformPoint(this.inverseViewProjectionMatrix, [1, 1, 1]), // Back Upper Right
-            ...m4.transformPoint(this.inverseViewProjectionMatrix, [1, -1, 1]), // Back Lower Right
-        ]
-
-        let indices = new Uint32Array([
-            0, 1,
-            1, 2,
-            2, 3,
-            3, 0,
-
-            0, 4,
-            1, 5,
-            2, 6,
-            3, 7,
-            
-            4, 5,
-            5, 6,
-            6, 7,
-            7, 5,
-        ]);
-
-        this.frustumVBO = twgl.createBufferInfoFromArrays(this.gl, {
-            vPosition: vertices,
-            indices: indices
-        });
-    }
-
-    /**
-     * Render the currently saved view frustum if the update on camera change is disabled, e.g. render the frustum related to the last triangulation of the terrain
-     */
-    renderViewFrustum = () => {
-        if (!this.terrender.getParameters().disableUpdateOnCam || !this.frustumVBO) {
-            return;
-        }
-
-        let programInfo = this.terrender.getGlInfo().getFrustumShader()
-        this.gl.useProgram(programInfo.program);
-        twgl.setBuffersAndAttributes(this.gl, programInfo, this.frustumVBO);
-        this.gl.lineWidth(5)
-
-        const uniforms = {
-            vpMatrix: this.viewProjectionMatrix,
-        }
-
-        twgl.setUniforms(programInfo, uniforms);
-        this.gl.drawElements(
-            this.gl.LINES,
-            this.frustumVBO.numElements,
-            this.gl.UNSIGNED_INT,
-            0
-        );
-        this.gl.lineWidth(1);
     }
 }
 

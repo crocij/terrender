@@ -1,11 +1,11 @@
 {
     "assets": {
-        "heightAssets": "/Volumes/DataSSD/switzerland/heightSwitzerland",
-        "maxLodLevels": "7",
+        "heightAssets": "/Users/julian/Documents/gitRepos/terrender/exampleProjects/server/testData/height",
+        "maxLodLevels": 3,
         "kPatchBase": 129,
         "minDifference": 0,
-        "xStart": 66,
-        "yStart": 48,
-        "boundaries": [0, 0, 5.625, 2.8125]
+        "xStart": 0,
+        "yStart": 0,
+        "boundaries": [11.276155, 26.370000, 11.440000, 26.533845]
     }
 }

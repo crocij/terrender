@@ -59,7 +59,7 @@ class BinTree {
             let yLength = Math.abs(this.boundaries[1] - this.boundaries[3]);
 
             if (xLength >= yLength) {
-                let nrOfMblocks = xLength / yLength;
+                let nrOfMblocks = Math.round(xLength / yLength);
                 for (let i = 0; i < nrOfMblocks; i++) {
                     let center = [
                         this.boundaries[0] + (i + 0.5) * yLength,
@@ -74,7 +74,7 @@ class BinTree {
                     }
                 }
             } else {
-                let nrOfMblocks = yLength / xLength;
+                let nrOfMblocks = Math.round(yLength / xLength);
                 for (let i = 0; i < nrOfMblocks; i++) {
                     let center = [
                         this.boundaries[0] + 0.5 * xLength,

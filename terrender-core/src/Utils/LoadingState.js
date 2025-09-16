@@ -3,19 +3,26 @@ class LoadingState {
     /**
      * @param {Timer} timer 
      */
-    constructor(timer) {
-        this.currentlyLoadingHeight = 0;
-        this.currentlyLoadingColor = 0;
+    constructor(timer, callback = () => { }) {
         this.changed = true;
         this.initTime = undefined;
         this.textureUpdateTimer = timer.addTimer("textureUpdate", "Texture Loading Step")
+        this.callback = callback;
+        this.currentlyLoading = {};
+        this._isLoading = false;
+    }
+
+    setChanged = () => {
+        this.changed = true;
+        this.callback();
     }
 
     /**
      * Start the timer if no time is already running
      */
     startTimer = () => {
-        if (this.currentlyLoadingColor == 0 && this.currentlyLoadingHeight == 0 && !this.initTime) {
+        this._isLoading = true;
+        if (Object.keys(this.currentlyLoading).length === 0) {
             this.initTime = Date.now();
         }
     }
@@ -24,43 +31,27 @@ class LoadingState {
      * End the timer if one is running and no more data is being loaded
      */
     endTimer = () => {
-        if (this.currentlyLoadingColor == 0 && this.currentlyLoadingHeight == 0 && this.initTime) {
+        this._isLoading = Object.keys(this.currentlyLoading).length !== 0
+        if (!this._isLoading && this.initTime) {
             this.textureUpdateTimer.addManualMeasurement(Date.now() - this.initTime);
             this.initTime = undefined;
         }
     }
 
-    /**
-     * Register that a height texture has started loading
-     */
-    registerStartHeight = () => {
+    registerStart = (textureName) => {
         this.startTimer();
-        this.currentlyLoadingHeight += 1;
+        if (!this.currentlyLoading[textureName]) {
+            this.currentlyLoading[textureName] = 0;
+        }
+        this.currentlyLoading[textureName] += 1;
     }
 
-    /**
-     * Register that a height texture has finished loading
-     */
-    registerFinishHeight = () => {
-        this.currentlyLoadingHeight -= 1;
-        this.changed = true;
-        this.endTimer();
-    }
-
-    /**
-     * Register that a color texture has started loading
-     */
-    registerStartColor = () => {
-        this.startTimer();
-        this.currentlyLoadingColor += 1;
-    }
-
-    /**
-     * Register that a color texture has finished loading
-     */
-    registerFinishColor = () => {
-        this.currentlyLoadingColor -= 1;
-        this.changed = true;
+    registerFinish(textureName) {
+        this.currentlyLoading[textureName] -= 1;
+        if (this.currentlyLoading[textureName] === 0) {
+            delete this.currentlyLoading[textureName];
+        }
+        this.setChanged();
         this.endTimer();
     }
 
@@ -81,8 +72,10 @@ class LoadingState {
      * @returns {Boolean}
      */
     isLoading = () => {
-        return this.currentlyLoadingHeight !== 0 || this.currentlyLoadingColor !== 0;
+        // check if any texture is loading
+        return this._isLoading;
     }
+
 }
 
 export default LoadingState;

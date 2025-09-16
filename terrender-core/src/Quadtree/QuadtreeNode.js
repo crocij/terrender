@@ -382,28 +382,9 @@ class QuadtreeNode {
         }
     }
 
-    /**
-     * Draw the associated patches (only color or combined)
-     * @param {Camera} camera 
-     * @param {Object} programInfo 
-     * @param {Object} additionalUniforms 
-     * @param {Object} config 
-     */
-    draw = (camera, programInfo, additionalUniforms, config) => {
+    drawCustom = (method, camera) => {
         if (this.tile) {
-            this.tile.draw(camera, programInfo, additionalUniforms, config, this.patchesToDraw);
-        }
-    }
-
-    /**
-     * Draw only the pixel position, this is only used for WebGL1 implementations
-     * @param {Camera} camera 
-     * @param {Object} programInfo 
-     * @param {Object} additionalUniforms 
-     */
-    drawPixelPos = (camera, programInfo, additionalUniforms) => {
-        if (this.tile) {
-            this.tile.drawPixelPos(camera, programInfo, additionalUniforms, this.patchesToDraw);
+            this.tile.drawCustom(method, camera, this.patchesToDraw);
         }
     }
 

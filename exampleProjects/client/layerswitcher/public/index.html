@@ -1,0 +1,82 @@
+<html>
+    <head>
+        <meta charset="utf8" />
+        <title>Terrender</title>
+        <link
+            rel="stylesheet"
+            href="style.css"
+        />
+    </head>
+
+    <body>
+        <canvas
+            id="webGl"
+            width="100vw"
+            height="100vh"
+        ></canvas>
+
+        <div
+            id="buttonContainer"
+            class="container"
+        >
+            <div id="texture-selection">
+                <input
+                    type="radio"
+                    id="texture-0"
+                    name="texture"
+                    checked
+                    data-texture="color"
+                />
+                <label for="texture-0">PNG (MAP 1:25000)</label>
+
+                <input
+                    type="radio"
+                    id="texture-1"
+                    name="texture"
+                    data-texture="tif"
+                />
+                <label for="texture-1">TIF (WINTERMAP)</label>
+
+                <input
+                    type="radio"
+                    id="texture-2"
+                    name="texture"
+                    data-texture="jpeg"
+                />
+                <label for="texture-2">JPEG (SWISSIMAGE)</label>
+            </div>
+            <div id="height-selection">
+                <input
+                    type="radio"
+                    id="height-0"
+                    name="height"
+                    checked
+                    data-height="height"
+                />
+                <label for="height-0">PNG Height</label>
+
+                <input
+                    type="radio"
+                    id="height-1"
+                    name="height"
+                    data-height="heighttif"
+                />
+                <label for="height-1">TIF Height</label>
+            </div>
+
+            <div id="normals-checkbox">
+                <input
+                    type="checkbox"
+                    id="normals"
+                    name="normals"
+                />
+                <label for="normals">Show Slope Angle</label>
+
+            <div id="loadingSpinner"
+                ><i class="c-inline-spinner"></i>Loading</div
+            >
+        </div>
+        <div id="legalNotice"></div>
+        <script src="main.js"></script>
+    </body>
+</html>
